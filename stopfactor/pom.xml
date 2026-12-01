@@ -4,7 +4,7 @@
     <modelVersion>4.0.0</modelVersion>
     <parent>
         <groupId>kg.bakai</groupId>
-        <artifactId>stop-factor-parent</artifactId>
+        <artifactId>spr-console</artifactId>
         <version>0.0.1-SNAPSHOT</version>
     </parent>
     <artifactId>stopfactor</artifactId>
@@ -27,6 +27,15 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <!-- The stop factors of the day are cached (ActiveStopFactorService) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-cache</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springdoc</groupId>
