@@ -6,26 +6,40 @@ import kg.bakai.stopfactor.repository.projection.ProductProjection;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
 /**
- * Stop factors in their boxes. The current box holds the stop factors that are checked; a stop factor (factorId) is
- * in every box made while it existed. Conditions and products load lazily in batches
+ * Stop factors in their boxes. The current box is the latest one, which the console shows and changes; checks run
+ * with the box valid at the moment ({@link #findActiveAt}), so a change made today is checked with from midnight. A
+ * stop factor (factorId) is in every box made while it existed. Conditions and products load lazily in batches
  * (hibernate.default_batch_fetch_size), so callers run in a transaction.
  */
 public interface StopFactorRepository extends JpaRepository<StopFactor, Long> {
 
-    /** What a check runs: the active stop factors of the current box, in check order. */
+    /** What a check runs at this moment: the active stop factors of the box valid then, in check order. */
     @Query("""
             SELECT f
             FROM StopFactor f
             JOIN FETCH f.metric
-            WHERE f.group.validTo IS NULL AND f.active = true
+            WHERE f.group.validFrom <= :moment AND (f.group.validTo IS NULL OR f.group.validTo > :moment)
+              AND f.active = true
             ORDER BY f.orderNumber, f.factorId
             """)
-    List<StopFactor> findCurrentActive();
+    List<StopFactor> findActiveAt(LocalDateTime moment);
+
+    /** Every stop factor, active or not, of the box valid at this moment. */
+    @Query("""
+            SELECT f
+            FROM StopFactor f
+            JOIN FETCH f.group g
+            JOIN FETCH f.metric
+            WHERE g.validFrom <= :moment AND (g.validTo IS NULL OR g.validTo > :moment)
+            ORDER BY f.orderNumber, f.factorId
+            """)
+    List<StopFactor> findAllAt(LocalDateTime moment);
 
     /** Every stop factor of the current box, in check order. */
     @Query("""

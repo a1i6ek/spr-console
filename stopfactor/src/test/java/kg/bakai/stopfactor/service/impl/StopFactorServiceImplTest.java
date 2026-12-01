@@ -41,6 +41,8 @@ import kg.bakai.stopfactor.report.CreditHistoryEvents;
 import kg.bakai.stopfactor.report.KibOverdueHistoryReader.OverdueHistory;
 import kg.bakai.stopfactor.report.KibOverdueHistoryReader;
 
+import kg.bakai.stopfactor.service.ActiveStopFactorService;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -75,6 +77,7 @@ class StopFactorServiceImplTest {
     private static final LocalDate REQUEST_DATE = LocalDate.of(2026, 11, 3);
 
     private final StopFactorRepository stopFactorRepository = mock(StopFactorRepository.class);
+    private final ActiveStopFactorService activeStopFactorService = mock(ActiveStopFactorService.class);
     private final StopFactorCheckRepository checkRepository = mock(StopFactorCheckRepository.class);
     private final KibService kibService = mock(KibService.class);
     private final KibOverdueHistoryReader overdueHistoryReader = mock(KibOverdueHistoryReader.class);
@@ -103,12 +106,12 @@ class StopFactorServiceImplTest {
                 new OverdueBucketCountCalculator(),
                 new RestructuringCountCalculator()
         ));
-        service = new StopFactorServiceImpl(stopFactorRepository, checkRepository,
+        service = new StopFactorServiceImpl(stopFactorRepository, activeStopFactorService, checkRepository,
                 new CheckContextFactory(List.of(new ReportValuesProvider(), new LegacyCountersProvider(kibService),
                 new CreditHistoryProvider(overdueHistoryReader), new LoanStatusesProvider())), registry);
 
-        // the query returns the active ones only
-        when(stopFactorRepository.findCurrentActive())
+        // the active ones only
+        when(activeStopFactorService.findActiveAt(any()))
                 .thenAnswer(invocation -> groups.stream().filter(StopFactor::isActive).toList());
         when(stopFactorRepository.findProductByScoringId(anyLong())).thenReturn(Optional.empty());
         when(kibService.getOverdueByPeriodAndCount(any(), any())).thenAnswer(invocation -> kibOverdue);

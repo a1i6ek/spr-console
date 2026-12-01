@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.context.annotation.Import;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
@@ -39,6 +40,7 @@ import static org.mockito.Mockito.when;
  * migrated database, every test is rolled back.
  */
 @SpringBootTest
+@Import(NextDayStopFactors.class)
 @Transactional
 class StopFactorRulesTest {
 

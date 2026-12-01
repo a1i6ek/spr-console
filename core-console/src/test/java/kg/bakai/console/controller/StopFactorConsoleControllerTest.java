@@ -70,7 +70,7 @@ class StopFactorControllerTest {
                 new LinkedHashSet<>(List.of(1L, 2L)),
                 "Просроченная задолженность: Период с (месяц) 1",
                 1, LocalDateTime.of(2026, 11, 10, 12, 0), null, "Новый лимит", null,
-                new StopFactorResponse.Checks(12, 3, 1));
+                new StopFactorResponse.Checks(12, 3, 1), null);
     }
 
     private static String factorJson() {

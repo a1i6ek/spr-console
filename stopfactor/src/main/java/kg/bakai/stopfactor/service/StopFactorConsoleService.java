@@ -14,7 +14,8 @@ import java.util.List;
 public interface StopFactorConsoleService {
 
     /**
-     * The stop factors of the current box, in check order.
+     * The stop factors of the current box, and the deleted ones checks still run with until midnight, in check order.
+     * Each one has its schedule when a change of it waits to start.
      *
      * @param metricId   only stop factors of this metric
      * @param segment    stop factors of this segment or of every segment
@@ -25,7 +26,7 @@ public interface StopFactorConsoleService {
     List<StopFactorResponse> search(Long metricId, ProductSegment segment, Long productId,
                                     Boolean active, String search);
 
-    /** The current version of a stop factor. */
+    /** The current version of a stop factor; for one that is to be deleted at midnight, the version checks run with. */
     StopFactorResponse get(long factorId);
 
     /**
@@ -43,6 +44,6 @@ public interface StopFactorConsoleService {
     /** Turns a stop factor on or off: its next version. */
     StopFactorResponse changeStatus(long factorId, boolean active, String changeReason);
 
-    /** Ends a stop factor: its current version is closed with the reason, and it is checked no more. */
+    /** Ends a stop factor with the reason: from the next midnight it is checked no more. */
     void delete(long factorId, String changeReason);
 }

@@ -11,6 +11,8 @@ import kg.bakai.stopfactor.dto.ConditionDto;
 import kg.bakai.stopfactor.dto.MetricParam;
 import kg.bakai.stopfactor.dto.StopFactorRequest;
 import kg.bakai.stopfactor.dto.StopFactorResponse;
+import kg.bakai.stopfactor.dto.StopFactorResponse.Schedule;
+import kg.bakai.stopfactor.dto.StopFactorResponse.ScheduledChange;
 import kg.bakai.stopfactor.entity.StopFactor;
 import kg.bakai.stopfactor.entity.StopFactorGroup;
 import kg.bakai.stopfactor.entity.StopFactorMetric;
@@ -23,6 +25,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Stream;
@@ -102,6 +107,12 @@ class StopFactorConsoleServiceImplTest {
             return box;
         });
         when(factorRepository.findAllCurrent()).thenAnswer(i -> current().toList());
+        when(factorRepository.findAllAt(any())).thenAnswer(i -> {
+            LocalDateTime moment = i.getArgument(0);
+            return boxes.stream()
+                    .filter(b -> !b.getValidFrom().isAfter(moment) && (b.getValidTo() == null || b.getValidTo().isAfter(moment)))
+                    .flatMap(b -> b.getFactors().stream()).toList();
+        });
         when(factorRepository.findCurrent(anyLong())).thenAnswer(i -> current()
                 .filter(f -> f.getFactorId().equals(i.getArgument(0))).findFirst());
         when(factorRepository.findHistory(anyLong())).thenAnswer(i -> boxes.stream()
@@ -138,6 +149,23 @@ class StopFactorConsoleServiceImplTest {
         assertThat(target.getName()).isEqualTo("Просрочка 30-60");
         assertThat(updated.versionNumber()).isEqualTo(2);
         assertThat(updated.changeReason()).isEqualTo("Новый порог");
+    }
+
+    @Test
+    @DisplayName("update: the next box is valid from midnight; of several changes of a day only the last one is checked with")
+    void changesStartAtMidnight() {
+        StopFactor target = existing("Просрочка 30-60");
+        LocalDateTime midnight = LocalDate.now().plusDays(1).atStartOfDay();
+
+        service.update(target.getFactorId(), request("Просрочка 30-90", "Первое изменение"));
+        service.update(target.getFactorId(), request("Просрочка 60-90", "Второе изменение"));
+
+        assertThat(box(0).getValidTo()).isEqualTo(midnight);
+        // replaced before it started
+        assertThat(box(1).getValidFrom()).isEqualTo(midnight);
+        assertThat(box(1).getValidTo()).isEqualTo(midnight);
+        assertThat(box(2).getValidFrom()).isEqualTo(midnight);
+        assertThat(box(2).isCurrent()).isTrue();
     }
 
     @Test
@@ -202,7 +230,7 @@ class StopFactorConsoleServiceImplTest {
     }
 
     @Test
-    @DisplayName("delete: the next box without it; its history tells why it ended")
+    @DisplayName("delete: the next box without it; shown with its schedule until midnight; its history tells why it ended")
     void delete() {
         StopFactor target = existing("Просрочка 30-60");
         existing("Другой");
@@ -210,14 +238,92 @@ class StopFactorConsoleServiceImplTest {
         service.delete(target.getFactorId(), "Больше не нужен");
 
         assertThat(box(1).getFactors()).extracting(StopFactor::getName).containsExactly("Другой");
-        assertThat(service.search(null, null, null, null, null)).extracting(StopFactorResponse::name).containsExactly("Другой");
+        // checks run with it until midnight
+        assertThat(service.search(null, null, null, null, null))
+                .extracting(f -> f.name() + " " + (f.schedule() == null ? null : f.schedule().change()))
+                .containsExactly("Просрочка 30-60 DELETE", "Другой null");
+        StopFactorResponse deleted = service.get(target.getFactorId());
+        assertThat(deleted.schedule()).isEqualTo(new Schedule(ScheduledChange.DELETE, midnight(), 1, true));
+        assertThat(deleted.current()).isFalse();
+        assertThat(deleted.endReason()).isEqualTo("Больше не нужен");
+        assertThat(deleted.validTo()).isEqualTo(midnight());
         assertThat(service.getVersions(target.getFactorId())).singleElement()
                 .satisfies(v -> {
                     assertThat(v.current()).isFalse();
                     assertThat(v.endReason()).isEqualTo("Больше не нужен");
                 });
-        assertThatThrownBy(() -> service.get(target.getFactorId())).isInstanceOf(NotFoundException.class);
         assertThatThrownBy(() -> service.delete(target.getFactorId(), "Ещё раз")).isInstanceOf(NotFoundException.class);
+    }
+
+    // ================================================================================================
+    // Schedule: what waits for midnight
+    // ================================================================================================
+
+    @Test
+    @DisplayName("schedule: a new stop factor, a change and switching off wait for midnight; the others have none")
+    void schedule() {
+        StopFactor changed = existing("Просрочка 30-60");
+        StopFactor off = existing("Отключаемый");
+        StopFactor other = existing("Другой");
+        assertThat(service.get(changed.getFactorId()).schedule()).isNull();
+
+        StopFactorResponse created = service.create(request("Новый", null));
+        StopFactorResponse updated = service.update(changed.getFactorId(), request("Просрочка 30-90", "Новый порог"));
+        StopFactorResponse switchedOff = service.changeStatus(off.getFactorId(), false, "Временно");
+
+        assertThat(created.schedule()).isEqualTo(new Schedule(ScheduledChange.CREATE, midnight(), null, false));
+        assertThat(updated.schedule()).isEqualTo(new Schedule(ScheduledChange.UPDATE, midnight(), 1, true));
+        assertThat(switchedOff.schedule()).isEqualTo(new Schedule(ScheduledChange.UPDATE, midnight(), 1, true));
+        assertThat(switchedOff.active()).isFalse();
+        // the same when they are read later, after other changes
+        assertThat(service.get(changed.getFactorId()).schedule()).isEqualTo(updated.schedule());
+        assertThat(service.get(created.factorId()).schedule()).isEqualTo(created.schedule());
+        assertThat(service.get(other.getFactorId()).schedule()).isNull();
+    }
+
+    @Test
+    @DisplayName("schedule: changed and deleted on one day, the version checks run with is the one to be deleted")
+    void changedAndDeletedOnOneDay() {
+        StopFactor target = existing("Просрочка 30-60");
+        service.update(target.getFactorId(), request("Просрочка 30-90", "Новый порог"));
+        service.delete(target.getFactorId(), "Больше не нужен");
+
+        StopFactorResponse deleted = service.get(target.getFactorId());
+
+        assertThat(deleted.name()).isEqualTo("Просрочка 30-60");
+        assertThat(deleted.schedule()).isEqualTo(new Schedule(ScheduledChange.DELETE, midnight(), 1, true));
+        assertThat(deleted.endReason()).isEqualTo("Больше не нужен");
+    }
+
+    @Test
+    @DisplayName("schedule: made and deleted on one day, no check ever runs with it: it is gone at once")
+    void createdAndDeletedOnOneDay() {
+        long factorId = service.create(request("Новый", null)).factorId();
+
+        service.delete(factorId, "Ошибка");
+
+        assertThat(service.search(null, null, null, null, null)).isEmpty();
+        assertThatThrownBy(() -> service.get(factorId)).isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("schedule: none once the box has started")
+    void noScheduleOnceStarted() {
+        StopFactor target = existing("Просрочка 30-60");
+        StopFactor deleted = existing("Удалённый");
+        service.update(target.getFactorId(), request("Просрочка 30-90", "Новый порог"));
+        service.delete(deleted.getFactorId(), "Больше не нужен");
+
+        // as after midnight
+        LocalDateTime started = LocalDateTime.now().minusMinutes(1);
+        box(0).setValidTo(started);
+        ReflectionTestUtils.setField(box(1), "validFrom", started);
+        box(1).setValidTo(started);
+        ReflectionTestUtils.setField(box(2), "validFrom", started);
+
+        assertThat(service.search(null, null, null, null, null)).singleElement()
+                .satisfies(f -> assertThat(f.schedule()).isNull());
+        assertThatThrownBy(() -> service.get(deleted.getFactorId())).isInstanceOf(NotFoundException.class);
     }
 
     // ================================================================================================
@@ -263,6 +369,10 @@ class StopFactorConsoleServiceImplTest {
     // ================================================================================================
     // Fixtures
     // ================================================================================================
+
+    private static LocalDateTime midnight() {
+        return LocalDate.now().plusDays(1).atStartOfDay();
+    }
 
     private StopFactorGroup box(int index) {
         return boxes.get(index);

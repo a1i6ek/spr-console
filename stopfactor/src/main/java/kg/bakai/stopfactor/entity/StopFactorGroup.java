@@ -12,8 +12,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * A box: all stop factors as they were checked from {@link #validFrom} to {@link #validTo}. Exactly one box is current
- * (validTo null). Any change of a stop factor makes the next box with copies of all of them, the change applied, and
+ * A box: all stop factors as they are checked from {@link #validFrom} to {@link #validTo}. Exactly one box is current
+ * (validTo null): the latest one. One made by a change in the console is valid from the next midnight, so it can be
+ * current and not checked with yet. Any change of a stop factor makes the next box with copies of all of them, the change applied, and
  * closes this one; the closed boxes stay for the checks made with their stop factors. Nobody sees the boxes in the
  * console: they are the history.
  */
@@ -57,9 +58,9 @@ public class StopFactorGroup extends BaseEntity {
         return box;
     }
 
-    /** The box after this one, valid from now, empty: the caller puts the stop factors in. */
-    public StopFactorGroup next(LocalDateTime now, String reason) {
-        StopFactorGroup next = first(now, reason);
+    /** The box after this one, valid from this moment, empty: the caller puts the stop factors in. */
+    public StopFactorGroup next(LocalDateTime validFrom, String reason) {
+        StopFactorGroup next = first(validFrom, reason);
         next.versionNumber = versionNumber + 1;
         return next;
     }

@@ -36,6 +36,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.context.annotation.Import;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -61,6 +62,7 @@ import static org.mockito.Mockito.when;
  * factors read the legacy counters. Every test runs in a transaction that is rolled back.
  */
 @SpringBootTest
+@Import(NextDayStopFactors.class)
 @Transactional
 class LegacyStopFactorParityTest {
 
@@ -276,7 +278,7 @@ class LegacyStopFactorParityTest {
 
     @Test
     void legacyStopFactorsAreCheckedInTheirLegacyOrder() {
-        assertThat(repository.findCurrentActive())
+        assertThat(repository.findActiveAt(NextDayStopFactors.nextDay()))
                 .extracting(StopFactor::getId)
                 .containsExactly(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L, 11L, 12L,
                         27L, 28L, 29L, 30L, 31L, 32L, 17L, 18L, 33L, 34L, 20L, 21L, 22L, 23L, 24L, 25L, 26L);
@@ -418,7 +420,7 @@ class LegacyStopFactorParityTest {
             InternalStatusCode internalStatusCode = null;
             StopFactorIntegerValueDto reportValues = initializeStopFactorIntegerValueDto(customReport, individualReport, consolidationDto, totalDebt, requestDate);
 
-            var stopFactors = repository.findCurrentActive();
+            var stopFactors = repository.findActiveAt(NextDayStopFactors.nextDay());
             List<StopFactorCheck> stopFactorChecks = new ArrayList<>();
 
             // a legacy stop factor keeps its legacy id (changelog 1.3)

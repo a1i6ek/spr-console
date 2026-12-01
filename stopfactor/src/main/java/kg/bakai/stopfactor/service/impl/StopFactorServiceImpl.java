@@ -21,6 +21,7 @@ import kg.bakai.stopfactor.report.fact.CheckContextFactory;
 import kg.bakai.stopfactor.repository.StopFactorCheckRepository;
 import kg.bakai.stopfactor.repository.StopFactorRepository;
 import kg.bakai.stopfactor.repository.projection.ProductProjection;
+import kg.bakai.stopfactor.service.ActiveStopFactorService;
 import kg.bakai.stopfactor.service.StopFactorService;
 
 import lombok.RequiredArgsConstructor;
@@ -29,6 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -42,7 +44,8 @@ import static kg.bakai.stopfactor.enums.StopFactorStatus.UNDERWRITER;
 /**
  * Stop factor check of SPR:
  * <ol>
- *     <li>every active stop factor of the current box that applies to the scoring's product and segment ({@link StopFactor#appliesTo}) is checked: the calculator of its metric measures the value
+ *     <li>every active stop factor of the box valid now ({@link ActiveStopFactorService}) that applies to the
+ *     scoring's product and segment ({@link StopFactor#appliesTo}) is checked: the calculator of its metric measures the value
  *     and its thresholds decide ({@link ConditionEvaluator}); a value that cannot be measured is {@link #NO_DATA}
  *     and goes to the underwriter;</li>
  *     <li>any REJECTED rejects (451 if a current overdue stop factor rejected), otherwise any UNDERWRITER sends to
@@ -63,6 +66,7 @@ public class StopFactorServiceImpl implements StopFactorService {
             EnumSet.of(CalculatorType.CURRENT_OVERDUE_DAYS, CalculatorType.CURRENT_OVERDUE_AMOUNT);
 
     private final StopFactorRepository factorRepository;
+    private final ActiveStopFactorService activeStopFactorService;
     private final StopFactorCheckRepository stopFactorCheckRepository;
     private final CheckContextFactory checkContextFactory;
     private final CalculatorRegistry calculatorRegistry;
@@ -81,7 +85,7 @@ public class StopFactorServiceImpl implements StopFactorService {
                 new ScoringReports(customReport, individualReport, consolidationDto, totalDebt, requestDate));
 
         List<StopFactorCheck> checks = new ArrayList<>();
-        for (StopFactor factor : factorRepository.findCurrentActive()) {
+        for (StopFactor factor : activeStopFactorService.findActiveAt(LocalDateTime.now())) {
             if (factor.appliesTo(productId, segment)) {
                 checks.add(checkFactor(factor, productId, context));
             }

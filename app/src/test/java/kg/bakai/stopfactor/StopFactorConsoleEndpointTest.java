@@ -13,6 +13,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -110,6 +111,33 @@ class StopFactorConsoleEndpointTest {
         String versions = call(get(FACTORS + "/" + factorId + "/versions"), status().isOk());
         assertThat(JsonPath.<List<Boolean>>read(versions, "$[*].active")).containsExactly(false, true);
         assertThat(JsonPath.<String>read(versions, "$[0].endReason")).isEqualTo("Больше не нужен");
+    }
+
+    @Test
+    void addedChangedAndDeletedStopFactorsHaveTheirSchedule() throws Exception {
+        String midnight = LocalDate.now().plusDays(1) + "T00:00:00";
+
+        String created = call(post(FACTORS).contentType(MediaType.APPLICATION_JSON)
+                .content(OVERDUE.formatted(1, 3, "2", "")), status().isCreated());
+        String off = call(patch(FACTORS + "/9/status").param("active", "false").param("changeReason", "Пауза"),
+                status().isOk());
+        call(delete(FACTORS + "/10").param("changeReason", "Больше не нужен"), status().isNoContent());
+
+        assertThat(JsonPath.<String>read(created, "$.schedule.change")).isEqualTo("CREATE");
+        assertThat(JsonPath.<String>read(created, "$.schedule.effectiveAt")).isEqualTo(midnight);
+        assertThat(JsonPath.<String>read(off, "$.schedule.change")).isEqualTo("UPDATE");
+        assertThat(JsonPath.<Boolean>read(off, "$.schedule.activeNow")).isTrue();
+        String deleted = call(get(FACTORS + "/10"), status().isOk());
+        assertThat(JsonPath.<String>read(deleted, "$.schedule.change")).isEqualTo("DELETE");
+        assertThat(JsonPath.<String>read(deleted, "$.schedule.effectiveAt")).isEqualTo(midnight);
+        assertThat(JsonPath.<String>read(deleted, "$.endReason")).isEqualTo("Больше не нужен");
+
+        String all = call(get(FACTORS), status().isOk());
+        assertThat(JsonPath.<List<Integer>>read(all, "$[?(@.schedule != null)].factorId"))
+                .containsExactlyInAnyOrder((int) id(created, "$.factorId"), 9, 10);
+        assertThat(JsonPath.<List<Integer>>read(all, "$[*].factorId")).doesNotHaveDuplicates();
+        // it can no longer be changed
+        call(patch(FACTORS + "/10/status").param("active", "false").param("changeReason", "Пауза"), status().isNotFound());
     }
 
     @Test

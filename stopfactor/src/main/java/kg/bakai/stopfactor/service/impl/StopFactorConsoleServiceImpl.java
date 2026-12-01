@@ -9,6 +9,8 @@ import kg.bakai.stopfactor.dto.StopFactorFormatter;
 import kg.bakai.stopfactor.dto.StopFactorRequest;
 import kg.bakai.stopfactor.dto.StopFactorResponse;
 import kg.bakai.stopfactor.dto.StopFactorResponse.Checks;
+import kg.bakai.stopfactor.dto.StopFactorResponse.Schedule;
+import kg.bakai.stopfactor.dto.StopFactorResponse.ScheduledChange;
 import kg.bakai.stopfactor.entity.StopFactor;
 import kg.bakai.stopfactor.entity.StopFactorGroup;
 import kg.bakai.stopfactor.entity.StopFactorMetric;
@@ -17,6 +19,7 @@ import kg.bakai.stopfactor.repository.StopFactorGroupRepository;
 import kg.bakai.stopfactor.repository.StopFactorMetricRepository;
 import kg.bakai.stopfactor.repository.StopFactorRepository;
 import kg.bakai.stopfactor.repository.projection.ProductProjection;
+import kg.bakai.stopfactor.service.ActiveStopFactorService;
 import kg.bakai.stopfactor.service.StopFactorConsoleService;
 import kg.bakai.stopfactor.validation.StopFactorValidation;
 
@@ -25,14 +28,17 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 /**
  * Stop factors in the console. Every change is made the same way ({@link #change}): the first box is locked, the
  * current box is closed and the next one gets copies of all its stop factors with the change applied. The changed
- * stop factor gets its next version number, the others keep theirs.
+ * stop factor gets its next version number, the others keep theirs. The next box is valid from the next midnight:
+ * checks run with the box before it until then ({@link ActiveStopFactorService}).
  */
 @Slf4j
 @Service
@@ -60,21 +66,33 @@ public class StopFactorConsoleServiceImpl implements StopFactorConsoleService {
                 .stream().findFirst().map(ProductProjection::getSegment).orElse(null);
         String needle = search != null ? search.trim().toLowerCase(Locale.ROOT) : "";
         Map<Long, VersionStart> starts = versionStarts();
-        return factorRepository.findAllCurrent().stream()
+        List<StopFactor> latest = factorRepository.findAllCurrent();
+        Pending pending = pending();
+        return Stream.concat(latest.stream(), pending.deleted(latest).stream())
+                .sorted(Comparator.comparingInt(StopFactor::getOrderNumber).thenComparing(StopFactor::getFactorId))
                 .filter(f -> metricId == null || f.getMetric().getId().equals(metricId))
                 .filter(f -> segment == null || f.getSegment() == null || f.getSegment() == segment)
                 .filter(f -> productId == null || f.appliesTo(productId, productSegment))
                 .filter(f -> active == null || f.isActive() == active)
                 .filter(f -> needle.isEmpty() || f.getName().toLowerCase(Locale.ROOT).contains(needle)
                         || f.getDescription() != null && f.getDescription().toLowerCase(Locale.ROOT).contains(needle))
-                .map(f -> current(f, starts))
+                .map(f -> f.getGroup().isCurrent() ? current(f, starts, pending) : toBeDeleted(f, pending))
                 .toList();
     }
 
     @Override
     @Transactional(readOnly = true)
     public StopFactorResponse get(long factorId) {
-        return current(findCurrent(factorId), versionStarts());
+        Pending pending = pending();
+        Optional<StopFactor> current = factorRepository.findCurrent(factorId);
+        if (current.isPresent()) {
+            return current(current.get(), versionStarts(), pending);
+        }
+        StopFactor deleted = pending.inForce().get(factorId);
+        if (deleted == null) {
+            throw notFound(factorId);
+        }
+        return toBeDeleted(deleted, pending);
     }
 
     /**
@@ -112,7 +130,7 @@ public class StopFactorConsoleServiceImpl implements StopFactorConsoleService {
                     : null;
             long[] c = counts.get(first.getVersionNumber());
             versions.add(toResponse(first, last.getGroup().isCurrent(), first.getGroup().getValidFrom(),
-                    last.getGroup().getValidTo(), first.getGroup().getChangeReason(), endReason, c == null ? Checks.NONE : new Checks(c[0], c[1], c[2])));
+                    last.getGroup().getValidTo(), first.getGroup().getChangeReason(), endReason, c == null ? Checks.NONE : new Checks(c[0], c[1], c[2]), null));
             from = i;
         }
         Collections.reverse(versions);
@@ -139,7 +157,7 @@ public class StopFactorConsoleServiceImpl implements StopFactorConsoleService {
         groupRepository.saveAndFlush(next);
 
         log.info("Стоп-фактор {} '{}' создан, ящик {}", factorId, created.getName(), next.getVersionNumber());
-        return current(created, Map.of());
+        return current(created, Map.of(), pending());
     }
 
     @Override
@@ -152,11 +170,11 @@ public class StopFactorConsoleServiceImpl implements StopFactorConsoleService {
 
         if (key(valid.factor()).equals(key(toDto(current)))) {
             log.info("Стоп-фактор {}: изменений нет, новый ящик не создан", factorId);
-            return current(current, versionStarts());
+            return current(current, versionStarts(), pending());
         }
         StopFactor changed = save(box, request.changeReason(), factorId, f -> apply(f, valid));
         log.info("Стоп-фактор {} изменён, версия {}: {}", factorId, changed.getVersionNumber(), request.changeReason());
-        return current(changed, Map.of());
+        return current(changed, Map.of(), pending());
     }
 
     @Override
@@ -166,7 +184,7 @@ public class StopFactorConsoleServiceImpl implements StopFactorConsoleService {
         StopFactorGroup box = lockCurrentBox();
         StopFactor current = findIn(box, factorId);
         if (current.isActive() == active) {
-            return current(current, versionStarts());
+            return current(current, versionStarts(), pending());
         }
         // switching on is changing the rule: its metric must still be one a stop factor can be given
         if (active && !current.getMetric().isActive()) {
@@ -175,7 +193,7 @@ public class StopFactorConsoleServiceImpl implements StopFactorConsoleService {
         }
         StopFactor changed = save(box, changeReason, factorId, f -> f.setActive(active));
         log.info("Стоп-фактор {} {} (версия {}): {}", factorId, active ? "включён" : "отключён", changed.getVersionNumber(), changeReason);
-        return current(changed, Map.of());
+        return current(changed, Map.of(), pending());
     }
 
     @Override
@@ -204,12 +222,15 @@ public class StopFactorConsoleServiceImpl implements StopFactorConsoleService {
      * {@code factorId} gets its next version with {@code change} applied, or is left out when {@code change} is null
      * (deleted); with no {@code factorId} every stop factor is copied as it is. The current box is flushed first:
      * exactly one box is current (ux_stop_factor_group_current).
+     *
+     * <p>The boxes change over at the next midnight. A box replaced on the day it was made starts and ends at the same
+     * midnight, so no check runs with it: only the last change of the day counts.
      */
     private StopFactorGroup change(StopFactorGroup current, String reason, Long factorId, Consumer<StopFactor> change) {
-        LocalDateTime now = LocalDateTime.now();
-        current.setValidTo(now);
+        LocalDateTime midnight = LocalDate.now().plusDays(1).atStartOfDay();
+        current.setValidTo(midnight);
         groupRepository.saveAndFlush(current);
-        StopFactorGroup next = current.next(now, reason.trim());
+        StopFactorGroup next = current.next(midnight, reason.trim());
         for (StopFactor factor : current.getFactors()) {
             if (!factor.getFactorId().equals(factorId)) {
                 next.add(factor.copyTo(next));
@@ -234,8 +255,63 @@ public class StopFactorConsoleServiceImpl implements StopFactorConsoleService {
                 .orElseThrow(() -> notFound(factorId));
     }
 
-    private StopFactor findCurrent(long factorId) {
-        return factorRepository.findCurrent(factorId).orElseThrow(() -> notFound(factorId));
+    // ================================================================================================
+    // Schedule: the box checks run with now against the current one
+    // ================================================================================================
+
+    /**
+     * The current box when it has not started yet: when it starts, and the stop factors checks run with until then
+     * by factor id. Nothing is pending when {@code effectiveAt} is null.
+     */
+    private record Pending(LocalDateTime effectiveAt, Map<Long, StopFactor> inForce) {
+
+        private static final Pending NONE = new Pending(null, Map.of());
+
+        /** The schedule of a stop factor of the current box, null when checks already run this version. */
+        private Schedule scheduleOf(StopFactor latest) {
+            if (effectiveAt == null) {
+                return null;
+            }
+            StopFactor now = inForce.get(latest.getFactorId());
+            if (now == null) {
+                return new Schedule(ScheduledChange.CREATE, effectiveAt, null, false);
+            }
+            return now.getVersionNumber() == latest.getVersionNumber()
+                    ? null
+                    : new Schedule(ScheduledChange.UPDATE, effectiveAt, now.getVersionNumber(), now.isActive());
+        }
+
+        /** The stop factors checks run with that are no longer in the current box. */
+        private List<StopFactor> deleted(List<StopFactor> latest) {
+            Set<Long> kept = new HashSet<>();
+            latest.forEach(f -> kept.add(f.getFactorId()));
+            return inForce.values().stream().filter(f -> !kept.contains(f.getFactorId())).toList();
+        }
+    }
+
+    private Pending pending() {
+        LocalDateTime now = LocalDateTime.now();
+        return groupRepository.findCurrent()
+                .map(StopFactorGroup::getValidFrom)
+                .filter(validFrom -> validFrom.isAfter(now))
+                .map(validFrom -> {
+                    Map<Long, StopFactor> inForce = new LinkedHashMap<>();
+                    factorRepository.findAllAt(now).forEach(f -> inForce.put(f.getFactorId(), f));
+                    return new Pending(validFrom, inForce);
+                })
+                .orElse(Pending.NONE);
+    }
+
+    /** A deleted stop factor, as the version checks run with until the deletion starts. */
+    private StopFactorResponse toBeDeleted(StopFactor now, Pending pending) {
+        List<StopFactorResponse> versions = getVersions(now.getFactorId());
+        StopFactorResponse running = versions.stream()
+                .filter(v -> v.versionNumber() == now.getVersionNumber())
+                .findFirst().orElseThrow();
+        // the last version has the reason, also when the stop factor was changed and deleted on the same day
+        return toResponse(now, false, running.validFrom(), pending.effectiveAt(), running.changeReason(),
+                versions.getFirst().endReason(), null,
+                new Schedule(ScheduledChange.DELETE, pending.effectiveAt(), now.getVersionNumber(), now.isActive()));
     }
 
     // ================================================================================================
@@ -337,15 +413,16 @@ public class StopFactorConsoleServiceImpl implements StopFactorConsoleService {
      * A stop factor of the current box with when and why its current version started; a version made by this very
      * change started with its box.
      */
-    private static StopFactorResponse current(StopFactor f, Map<Long, VersionStart> starts) {
+    private static StopFactorResponse current(StopFactor f, Map<Long, VersionStart> starts, Pending pending) {
         VersionStart start = starts.getOrDefault(f.getFactorId(),
                 new VersionStart(f.getGroup().getValidFrom(), f.getGroup().getChangeReason()));
-        return toResponse(f, true, start.validFrom(), null, start.changeReason(), null, null);
+        return toResponse(f, true, start.validFrom(), null, start.changeReason(), null, null,
+                pending.scheduleOf(f));
     }
 
     private static StopFactorResponse toResponse(StopFactor f, boolean current, LocalDateTime validFrom,
                                                  LocalDateTime validTo, String changeReason, String endReason,
-                                                 Checks checks) {
+                                                 Checks checks, Schedule schedule) {
         return new StopFactorResponse(
                 f.getFactorId(),
                 f.getId(),
@@ -365,7 +442,8 @@ public class StopFactorConsoleServiceImpl implements StopFactorConsoleService {
                 validTo,
                 changeReason,
                 endReason,
-                checks);
+                checks,
+                schedule);
     }
 
     private static List<ConditionDto> conditions(StopFactor f) {

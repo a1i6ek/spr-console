@@ -27,6 +27,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.context.annotation.Import;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -50,6 +51,7 @@ import static org.mockito.Mockito.when;
  * Every test runs in a transaction that is rolled back.
  */
 @SpringBootTest
+@Import(NextDayStopFactors.class)
 @Transactional
 class StopFactorRules2026Test {
 
@@ -324,7 +326,7 @@ class StopFactorRules2026Test {
 
     private Map<Rule, Long> stopFactorsInDatabase() {
         Map<Rule, Long> stopFactors = new HashMap<>();
-        for (StopFactor stored : repository.findCurrentActive()) {
+        for (StopFactor stored : repository.findActiveAt(NextDayStopFactors.nextDay())) {
             if (stored.getMetric().getCalculator() != CalculatorType.OVERDUE_BUCKET_COUNT) {
                 continue;
             }
