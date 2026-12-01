@@ -9,6 +9,7 @@
 		notify
 	} from '#lib/components/ui/index.js';
 	import { submit } from '#lib/forms.js';
+	import { scheduleText } from '#lib/schedule.js';
 	import { toDraft, toPayload } from '#lib/stop-factors.js';
 	import FactorFields from './FactorFields.svelte';
 
@@ -52,7 +53,7 @@
 			} else {
 				notify.success(
 					factor ? 'Стоп-фактор сохранен' : 'Стоп-фактор добавлен',
-					`Версия ${saved.versionNumber}`
+					[`Версия ${saved.versionNumber}`, scheduleText(saved)].filter(Boolean).join(' · ')
 				);
 			}
 			await onSaved?.(saved);
@@ -65,8 +66,8 @@
 	bind:open
 	title={factor ? factor.name : 'Новый стоп-фактор'}
 	description={factor
-		? 'Сохранение создаст следующую версию этого стоп-фактора; прошлые проверки сохранят свои правила.'
-		: 'Новый стоп-фактор проверяется последним.'}
+		? 'Сохранение создаст следующую версию, она вступит в силу в ближайшую полночь; прошлые проверки сохранят свои правила.'
+		: 'Новый стоп-фактор проверяется последним, начиная с ближайшей полуночи.'}
 	action={factor ? '/actions/factors?/update' : '/actions/factors?/create'}
 	onsubmit={save}
 >

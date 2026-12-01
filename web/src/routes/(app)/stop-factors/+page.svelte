@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import type { StopFactor } from '#lib/api/index.js';
 	import { pageTitle } from '#lib/brand.js';
 	import FactorDialog from '#lib/components/stop-factors/FactorDialog.svelte';
 	import FactorList, { type Section } from '#lib/components/stop-factors/FactorList.svelte';
@@ -16,12 +17,13 @@
 		Select
 	} from '#lib/components/ui/index.js';
 	import { segments } from '#lib/labels.js';
+	import { statusNow } from '#lib/schedule.js';
 	import { appliesTo, scopeOf, searchText, type Scope } from '#lib/stop-factors.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
-	type Status = 'all' | 'active' | 'off';
+	type Status = 'all' | 'active' | 'off' | 'scheduled';
 
 	// The filters start from the URL, so a filtered list can be shared and reloaded; they apply at once, in the
 	// browser, and are written back to the URL without loading anything.
@@ -67,14 +69,10 @@
 				(!metricId || String(f.metric.id) === metricId)
 		)
 	);
-	const counts = $derived({
-		all: matching.length,
-		active: matching.filter((f) => f.active).length,
-		off: matching.filter((f) => !f.active).length
-	});
-	const shown = $derived(
-		matching.filter((f) => status === 'all' || f.active === (status === 'active'))
-	);
+	const hasStatus = (factor: StopFactor, wanted: Status) =>
+		wanted === 'all' || (wanted === 'scheduled' ? !!factor.schedule : statusNow(factor) === wanted);
+	const count = (wanted: Status) => matching.filter((f) => hasStatus(f, wanted)).length;
+	const shown = $derived(matching.filter((f) => hasStatus(f, status)));
 
 	const filtered = $derived(!!needle || !!product || !!metricId || status !== 'all');
 
@@ -108,9 +106,10 @@
 	);
 
 	const statusOptions = $derived([
-		{ value: 'all' as const, label: `Все · ${counts.all}` },
-		{ value: 'active' as const, label: `Активные · ${counts.active}` },
-		{ value: 'off' as const, label: `Отключённые · ${counts.off}` }
+		{ value: 'all' as const, label: `Все · ${count('all')}` },
+		{ value: 'active' as const, label: `Активные · ${count('active')}` },
+		{ value: 'off' as const, label: `Отключённые · ${count('off')}` },
+		{ value: 'scheduled' as const, label: `Запланированные · ${count('scheduled')}` }
 	]);
 	const productOptions = $derived(
 		data.products.map((p) => ({
@@ -131,7 +130,7 @@
 <PageHeader
 	crumbs={['Стоп-факторы']}
 	count={data.factors.length}
-	description="Правила, по которым проверяется каждая заявка. Любое изменение сохраняется в истории стоп-фактора."
+	description="Правила, по которым проверяется каждая заявка. Любое изменение вступает в силу в ближайшую полночь и сохраняется в истории."
 >
 	{#snippet actions()}
 		<Button variant="outline" icon="ri-ruler-line" onclick={() => (showMetrics = true)}>

@@ -2,7 +2,7 @@
 	import type { Metric, Product, StopFactor } from '#lib/api/index.js';
 	import { Badge, Tag } from '#lib/components/ui/index.js';
 	import { changes } from '#lib/history.js';
-	import { formatDate } from '#lib/labels.js';
+	import { formatDate, versionState } from '#lib/labels.js';
 	import ThresholdTags from './ThresholdTags.svelte';
 
 	type Props = {
@@ -18,26 +18,32 @@
 	const items = $derived(
 		versions.map((version, i) => ({
 			version,
+			state: versionState(version),
 			changes: versions[i + 1] ? changes(versions[i + 1], version, metrics, products) : null
 		}))
 	);
 </script>
 
 <ol>
-	{#each items as { version, changes: diff } (version.versionId)}
+	{#each items as { version, state, changes: diff } (version.versionId)}
 		<li class:current={version.current}>
 			<span class="number">v{version.versionNumber}</span>
 			<div class="body">
 				<div class="head">
 					<span class="reason">{version.changeReason ?? '—'}</span>
-					{#if version.current}<Badge tone="success">Действует</Badge>{/if}
-					{#if version.endReason}<Badge tone="danger">Удалён</Badge>{/if}
+					{#if state === 'active'}<Badge tone="success">Действует</Badge>
+					{:else if state === 'pending'}<Badge tone="warning">Ещё не действует</Badge>{/if}
+					{#if version.endReason}<Badge tone="danger"
+							>{state === 'active' ? 'Будет удалён' : 'Удалён'}</Badge
+						>{/if}
 				</div>
 
 				<span class="period">
 					{formatDate(version.validFrom)} — {version.validTo
 						? formatDate(version.validTo)
-						: 'сейчас'}
+						: state === 'pending'
+							? '…'
+							: 'сейчас'}
 				</span>
 
 				{#if diff === null}

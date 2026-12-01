@@ -9,6 +9,7 @@
 	import ThresholdTags from '#lib/components/stop-factors/ThresholdTags.svelte';
 	import VersionList from '#lib/components/stop-factors/VersionList.svelte';
 	import {
+		Alert,
 		Badge,
 		Button,
 		DangerZone,
@@ -19,13 +20,18 @@
 		notify
 	} from '#lib/components/ui/index.js';
 	import { formatDate, segments } from '#lib/labels.js';
+	import { scheduleText, statuses, statusNow, untilThen } from '#lib/schedule.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
 	const factor = $derived(data.factor);
-	// the current version as the history has it: with the checks made with it
-	const current = $derived(data.versions.find((v) => v.current));
+	const status = $derived(statuses[statusNow(factor)]);
+	// a deleted one is shown until its deletion starts, and can no longer be changed
+	const deleted = $derived(factor.schedule?.change === 'DELETE');
+	const pending = $derived(!!factor.schedule && !deleted);
+	// the version shown as the history has it: with the checks made with it
+	const current = $derived(data.versions.find((v) => v.versionNumber === factor.versionNumber));
 	const metric = $derived(data.metrics.find((m) => m.id === factor.metric.id));
 	const productNames = $derived(
 		data.products.filter((p) => factor.productIds.includes(p.id)).map((p) => p.name)
@@ -60,14 +66,19 @@
 		if (!confirm) return;
 		try {
 			if (confirm.kind === 'status') {
-				await factorsApi.setStatus(factor.factorId, confirm.active, changeReason);
-				notify.success(confirm.active ? 'Стоп-фактор включён' : 'Стоп-фактор отключён');
+				const saved = await factorsApi.setStatus(factor.factorId, confirm.active, changeReason);
+				notify.success('Изменение сохранено', scheduleText(saved) ?? undefined);
 			} else {
+				// one no check has run with yet is gone at once; any other one stays here until midnight
+				const goneAtOnce = factor.schedule?.change === 'CREATE';
 				await factorsApi.remove(factor.factorId, changeReason);
-				notify.success(`Стоп-фактор «${factor.name}» удалён`);
 				confirmOpen = false;
-				await goto(resolve('/(app)/stop-factors'));
-				return;
+				if (goneAtOnce) {
+					notify.success(`Стоп-фактор «${factor.name}» удалён`);
+					await goto(resolve('/(app)/stop-factors'));
+					return;
+				}
+				notify.success('Удаление запланировано', 'Вступит в силу в ближайшую полночь');
 			}
 			confirmOpen = false;
 			await invalidateAll();
@@ -87,15 +98,23 @@
 	description={factor.description ?? undefined}
 >
 	{#snippet meta()}
-		<Badge tone={factor.active ? 'success' : 'neutral'}
-			>{factor.active ? 'Активен' : 'Отключён'}</Badge
-		>
+		<Badge tone={status.tone}>{status.label}</Badge>
 		<Badge>v{factor.versionNumber}</Badge>
 	{/snippet}
 	{#snippet actions()}
-		<Button icon="ri-edit-line" onclick={() => (editing = true)}>Изменить</Button>
+		{#if !deleted}
+			<Button icon="ri-edit-line" onclick={() => (editing = true)}>Изменить</Button>
+		{/if}
 	{/snippet}
 </PageHeader>
+
+{#if factor.schedule}
+	<Alert tone="warning">
+		<strong>{scheduleText(factor)}.</strong>
+		{untilThen(factor)}
+		{#if deleted && factor.endReason}Причина: {factor.endReason}{/if}
+	</Alert>
+{/if}
 
 <div class="columns">
 	<Panel title="Правило" icon="ri-file-list-3-line">
@@ -126,18 +145,25 @@
 		<Panel title="Статус" icon="ri-toggle-line">
 			{#key closed}
 				<Switch
-					label={factor.active ? 'Проверяет заявки' : 'Отключён, заявки не проверяет'}
+					label={pending
+						? factor.active
+							? 'Будет проверять заявки'
+							: 'Не будет проверять заявки'
+						: factor.active
+							? 'Проверяет заявки'
+							: 'Отключён, заявки не проверяет'}
 					checked={factor.active}
+					disabled={deleted}
 					onChange={(active) => ask({ kind: 'status', active })}
 				/>
 			{/key}
 		</Panel>
 
-		<Panel title="Текущая версия" icon="ri-git-commit-line">
+		<Panel title={pending ? 'Запланированная версия' : 'Текущая версия'} icon="ri-git-commit-line">
 			<dl>
 				<dt>Версия</dt>
 				<dd>v{factor.versionNumber} из {data.versions.length}</dd>
-				<dt>Действует с</dt>
+				<dt>{pending ? 'Вступит в силу' : 'Действует с'}</dt>
 				<dd>{formatDate(factor.validFrom)}</dd>
 				<dt>Причина</dt>
 				<dd>{factor.changeReason ?? '—'}</dd>
@@ -160,12 +186,14 @@
 	<VersionList versions={data.versions} metrics={data.metrics} products={data.products} />
 </Panel>
 
-<DangerZone
-	title="Удалить стоп-фактор"
-	description="Стоп-фактор перестанет проверять заявки. Его история сохранится для уже сделанных проверок."
-	label="Удалить"
-	onclick={() => ask({ kind: 'remove' })}
-/>
+{#if !deleted}
+	<DangerZone
+		title="Удалить стоп-фактор"
+		description="Стоп-фактор перестанет проверять заявки с ближайшей полуночи. Его история сохранится для уже сделанных проверок."
+		label="Удалить"
+		onclick={() => ask({ kind: 'remove' })}
+	/>
+{/if}
 
 <FactorDialog
 	bind:open={editing}
@@ -184,8 +212,10 @@
 				: 'Отключить стоп-фактор?'
 			: `Удалить «${factor.name}»?`}
 		description={confirm.kind === 'status'
-			? 'Изменение сохранится в истории стоп-фактора.'
-			: 'Прошлые проверки сохранят правило, с которым они сделаны.'}
+			? 'Изменение вступит в силу в ближайшую полночь и сохранится в истории стоп-фактора.'
+			: factor.schedule?.change === 'CREATE'
+				? 'Стоп-фактор ещё не проверял заявки и будет удалён сразу.'
+				: 'Удаление вступит в силу в ближайшую полночь. Прошлые проверки сохранят правило, с которым они сделаны.'}
 		confirmLabel={confirm.kind === 'status'
 			? confirm.active
 				? 'Включить'

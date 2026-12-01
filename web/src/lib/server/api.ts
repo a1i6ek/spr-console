@@ -1,12 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { API_URL } from '$app/env/private';
+import { API_BASE, ENDPOINTS } from '#lib/api/endpoints.js';
 import { clearSession, type User } from './session';
-
-/**
- * The paths the console API answers (vard's server/api.ts). The browser calls them on this app's
- * own origin, so nothing is cross-origin; this server passes them on to Spring with the session.
- */
-const API_PATHS = ['/api/v1/console'];
 
 // Headers about one connection rather than the request, which a proxy does not pass on.
 const HOP_BY_HOP = [
@@ -21,9 +16,13 @@ const HOP_BY_HOP = [
 
 const API_TIMEOUT_MS = 2 * 60 * 1000;
 
-/** Whole segments only: `/api/v1/console` takes `/api/v1/console/metrics`, not `/api/v1/consoles`. */
+/**
+ * Whether the console API answers this path (vard's server/api.ts). The browser calls it on this
+ * app's own origin, so nothing is cross-origin; this server passes it on to Spring with the session.
+ * Whole segments only: `/api/v1/console/metrics`, not `/api/v1/consoles`.
+ */
 export function isApiPath(pathname: string): boolean {
-	return API_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
+	return pathname === API_BASE || pathname.startsWith(`${API_BASE}/`);
 }
 
 /**
@@ -101,11 +100,11 @@ export async function problemOf(answer: Response, fallback: string): Promise<str
 type LoginResult =
 	{ ok: true; user: User } | { ok: false; status: 400 | 401 | 502; message: string };
 
-/** POST /api/v1/console/auth/login: the username and the session for these credentials. */
+/** The login: the username and the session for these credentials. */
 export async function login(username: string, password: string): Promise<LoginResult> {
 	let answer: Response;
 	try {
-		answer = await fetch(new URL('/api/v1/console/auth/login', API_URL), {
+		answer = await fetch(new URL(ENDPOINTS.auth.login, API_URL), {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ username, password }),

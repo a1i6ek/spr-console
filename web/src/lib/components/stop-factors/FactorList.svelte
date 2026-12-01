@@ -3,6 +3,7 @@
 	import type { Product, StopFactor } from '#lib/api/index.js';
 	import { Badge } from '#lib/components/ui/index.js';
 	import { formatDay } from '#lib/labels.js';
+	import { scheduleText, statuses, statusNow } from '#lib/schedule.js';
 	import { ruleText } from '#lib/stop-factors.js';
 	import ThresholdTags from './ThresholdTags.svelte';
 
@@ -60,8 +61,10 @@
 					</tr>
 					{#each section.factors as factor, index (factor.factorId)}
 						{@const only = limitedTo(factor)}
+						{@const status = statusNow(factor)}
+						{@const scheduled = scheduleText(factor)}
 						<!-- the whole row opens the stop factor; the link in it is what the keyboard reaches -->
-						<tr class="row" class:inactive={!factor.active}>
+						<tr class="row" class:inactive={status === 'off'}>
 							<td class="number">{index + 1}</td>
 							<td>
 								<div class="name">
@@ -71,6 +74,12 @@
 									<!-- eslint-enable svelte/no-navigation-without-resolve -->
 									<span class="summary" title={factor.summary}>{ruleText(factor)}</span>
 									{#if only}<span class="only">Только: {only}</span>{/if}
+									{#if scheduled}
+										<span class="scheduled" class:deletion={factor.schedule?.change === 'DELETE'}>
+											<i class="ri-time-line" aria-hidden="true"></i>
+											{scheduled}
+										</span>
+									{/if}
 								</div>
 							</td>
 							<td><ThresholdTags conditions={factor.conditions} /></td>
@@ -79,9 +88,7 @@
 								<span class="version-date">{formatDay(factor.validFrom)}</span>
 							</td>
 							<td>
-								<Badge tone={factor.active ? 'success' : 'neutral'}
-									>{factor.active ? 'Активен' : 'Отключён'}</Badge
-								>
+								<Badge tone={statuses[status].tone}>{statuses[status].label}</Badge>
 							</td>
 							<td class="open"><i class="ri-arrow-right-s-line" aria-hidden="true"></i></td>
 						</tr>
@@ -264,6 +271,16 @@
 
 	.only {
 		color: var(--color-brand);
+	}
+
+	.scheduled {
+		color: var(--color-warning);
+		font-size: var(--text-sm);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.scheduled.deletion {
+		color: var(--color-danger);
 	}
 
 	.version {

@@ -7,11 +7,13 @@ export const load: PageLoad = async ({ fetch, params }) => {
 	const factorId = Number(params.factorId);
 	if (!Number.isInteger(factorId)) error(404, 'Стоп-фактор не найден');
 
-	const [factor, versions, metrics, products] = await Promise.all([
-		fromApi(factorsApi.get(factorId, fetch)),
-		fromApi(factorsApi.versions(factorId, fetch)),
-		fromApi(metricsApi.list(fetch)),
-		fromApi(productsApi.list(fetch))
-	]);
+	const [factor, versions, metrics, products] = await fromApi(
+		Promise.all([
+			factorsApi.get(factorId, fetch),
+			factorsApi.versions(factorId, fetch),
+			metricsApi.list(fetch),
+			productsApi.list(fetch)
+		])
+	);
 	return { factor, versions, metrics, products };
 };

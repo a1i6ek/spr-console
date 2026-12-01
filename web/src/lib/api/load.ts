@@ -3,8 +3,8 @@ import { resolve } from '$app/paths';
 import { ApiError } from './client';
 
 /**
- * Awaits an API call made by a load, and turns its failure into what SvelteKit shows instead of
- * the page: the sign-in page when the session is gone, an error page with the API's own sentence
+ * Awaits the API calls of a load (one, or several in a Promise.all), and turns a failure into what
+ * SvelteKit shows instead of the page: the sign-in page when the session is gone, an error page with the API's own sentence
  * otherwise.
  */
 export async function fromApi<T>(call: Promise<T>): Promise<T> {

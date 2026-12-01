@@ -1,4 +1,11 @@
-import type { Condition, ConditionResult, Operator, Segment, ValueType } from './api/index.js';
+import type {
+	Condition,
+	ConditionResult,
+	Operator,
+	Segment,
+	StopFactor,
+	ValueType
+} from './api/index.js';
 
 export const segments: Record<Segment, string> = { RETAIL: 'Розница', MSB: 'МСБ' };
 
@@ -34,6 +41,16 @@ export function formatDate(value: string | null) {
 /** "16.11.2026" */
 export function formatDay(value: string | null) {
 	return value ? new Date(value).toLocaleDateString('ru-RU') : '—';
+}
+
+/**
+ * Whether checks run a version now. A change starts at the next midnight: until then its version is
+ * pending, and the one before it is still in force.
+ */
+export function versionState(version: Pick<StopFactor, 'current' | 'validFrom' | 'validTo'>) {
+	const now = Date.now();
+	if (Date.parse(version.validFrom) > now) return version.current ? 'pending' : 'past';
+	return version.validTo === null || Date.parse(version.validTo) > now ? 'active' : 'past';
 }
 
 /** "> 5", "> 5 и ≤ 10", "статусы" */

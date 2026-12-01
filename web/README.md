@@ -55,6 +55,16 @@ You can preview the production build with `npm run preview`.
 
 > To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
 
+## API
+
+- `src/lib/api/endpoints.ts`: every path of the API, and the base path the server passes on to Spring. A path changes
+  here only.
+- `src/lib/api/client.ts`: the fetch, `api.get/post/put/patch/delete(path, { query, body, fetch })`, and its errors.
+- `src/lib/api/console.ts`: one typed function per endpoint the pages call; `types.ts` has what they take and answer.
+- `src/lib/api/load.ts`: `fromApi(...)` around the calls of a load.
+
+A new endpoint: its path in `endpoints.ts`, its types in `types.ts`, its function in `console.ts`.
+
 ## Login and reports
 
 The console talks to one API, the Spring app at `API_URL`. Login and the reports are the SPR `WebController` turned

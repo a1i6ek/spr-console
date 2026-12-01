@@ -2,6 +2,8 @@
  * The console API's report endpoints (ReportController): one per report, with the form's fields. The API checks them
  * again, calls SPR and answers the file, or a ProblemDetail with the message to show.
  */
+import { withQuery } from '#lib/api/client.js';
+import { ENDPOINTS } from '#lib/api/endpoints.js';
 import type { ReportInput, ReportSlug } from '#lib/reports.js';
 
 const MINUTE = 60_000;
@@ -16,21 +18,20 @@ export function reportRequest(
 	slug: Exclude<ReportSlug, 'hard-collection'>,
 	input: ReportInput
 ): ReportRequest {
-	const base = '/api/v1/console/reports';
 	switch (slug) {
 		case 'file':
-			return { path: `${base}/files/${input.scoringId}`, timeoutMs: 3 * MINUTE };
+			return { path: ENDPOINTS.reports.file(input.scoringId!), timeoutMs: 3 * MINUTE };
 		case 'archive':
 			return {
-				path: `${base}/files?${new URLSearchParams({ from: input.from!, to: input.to! })}`,
+				path: withQuery(ENDPOINTS.reports.files, { from: input.from, to: input.to }),
 				timeoutMs: 6 * MINUTE
 			};
 		case 'general':
 			return {
-				path: `${base}/general?${new URLSearchParams({ month: input.month! })}`,
+				path: withQuery(ENDPOINTS.reports.general, { month: input.month }),
 				timeoutMs: 11 * MINUTE
 			};
 		case 'inn':
-			return { path: `${base}/inn/${input.inn}`, timeoutMs: 6 * MINUTE };
+			return { path: ENDPOINTS.reports.byInn(input.inn!), timeoutMs: 6 * MINUTE };
 	}
 }

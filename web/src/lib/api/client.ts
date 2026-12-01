@@ -1,7 +1,8 @@
 /**
  * The typed client for the console API (vard's api/client.ts). The browser and the server call it
- * on this app's own origin, /api/v1/console: hooks.server.ts passes those paths on to the Spring API
- * with the session, so the same call works in a load, in a form action and in the browser.
+ * on this app's own origin, with a path of ENDPOINTS (endpoints.ts): hooks.server.ts passes those
+ * paths on to the Spring API with the session, so the same call works in a load, in a form action
+ * and in the browser.
  */
 
 export class ApiError extends Error {
@@ -25,10 +26,14 @@ export type Fetch = typeof globalThis.fetch;
 
 export type Query = Record<string, string | number | boolean | null | undefined>;
 
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
 type RequestOptions = {
-	method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+	/** Sent as JSON. */
 	body?: unknown;
+	/** Empty values are left out. */
 	query?: Query;
+	/** The load's own fetch. */
 	fetch?: Fetch;
 };
 
@@ -43,27 +48,24 @@ export function useRequestFetch(get: () => Fetch | undefined) {
 	requestFetch = get;
 }
 
-/** A console API path on this app's own origin. */
-export function apiPath(path: string, query: Query = {}): string {
+/** A path with its query string; empty values are left out. */
+export function withQuery(path: string, query: Query = {}): string {
 	const params = new URLSearchParams();
 	for (const [key, value] of Object.entries(query)) {
 		if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
 	}
 	const search = params.toString();
-	return `/api/v1/console${path}${search ? `?${search}` : ''}`;
+	return search ? `${path}?${search}` : path;
 }
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-	const {
-		method = 'GET',
-		body,
-		query,
-		fetch: fetcher = requestFetch?.() ?? globalThis.fetch
-	} = options;
-
+async function request<T>(
+	method: Method,
+	path: string,
+	{ body, query, fetch: fetcher = requestFetch?.() ?? globalThis.fetch }: RequestOptions = {}
+): Promise<T> {
 	let response: Response;
 	try {
-		response = await fetcher(apiPath(path, query), {
+		response = await fetcher(withQuery(path, query), {
 			method,
 			credentials: 'same-origin',
 			headers: { accept: 'application/json', 'content-type': 'application/json' },
@@ -102,15 +104,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const send =
+	(method: Method) =>
+	<T>(path: string, options?: RequestOptions) =>
+		request<T>(method, path, options);
+
+/** `api.get<Metric[]>(ENDPOINTS.metrics.all, { fetch })` */
 export const api = {
-	get: <T>(path: string, query?: Query, fetcher?: Fetch) =>
-		request<T>(path, { query, fetch: fetcher }),
-	post: <T>(path: string, body?: unknown, query?: Query, fetcher?: Fetch) =>
-		request<T>(path, { method: 'POST', body, query, fetch: fetcher }),
-	put: <T>(path: string, body?: unknown, query?: Query, fetcher?: Fetch) =>
-		request<T>(path, { method: 'PUT', body, query, fetch: fetcher }),
-	patch: <T>(path: string, query?: Query, fetcher?: Fetch) =>
-		request<T>(path, { method: 'PATCH', query, fetch: fetcher }),
-	delete: <T>(path: string, query?: Query, fetcher?: Fetch) =>
-		request<T>(path, { method: 'DELETE', query, fetch: fetcher })
+	get: send('GET'),
+	post: send('POST'),
+	put: send('PUT'),
+	patch: send('PATCH'),
+	delete: send('DELETE')
 };

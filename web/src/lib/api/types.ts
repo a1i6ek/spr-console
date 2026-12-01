@@ -50,6 +50,19 @@ export interface StopFactor {
 	endReason: string | null;
 	/** Scorings checked with this version; only in the history. */
 	checks: Checks | null;
+	/** The change waiting to start; null when there is none, and in the history. */
+	schedule: Schedule | null;
+}
+
+/** A saved change checks do not run with yet. */
+export interface Schedule {
+	/** UPDATE is also turning it on or off. */
+	change: 'CREATE' | 'UPDATE' | 'DELETE';
+	effectiveAt: string;
+	/** The version checks run with until then; null for a new stop factor. */
+	versionNow: number | null;
+	/** Whether it checks applications until then. */
+	activeNow: boolean;
 }
 
 /** How many scorings a version checked, and how many it rejected or sent to the underwriter. */
